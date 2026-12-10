@@ -748,26 +748,6 @@
       .btn:disabled { opacity: .55; cursor: default; }
       #reg-status { color: var(--danger); font-size: .82rem; }
 
-      /* ゲストモードの表示（バナー／1位タイム／クリア結果） */
-      .guest-banner {
-        background: var(--accent-soft); color: var(--ink); border: 1px solid var(--accent);
-        border-radius: 12px; padding: 9px 12px; margin: 0 0 12px;
-        font-weight: 900; font-size: .92rem; line-height: 1.5;
-      }
-      .guest-banner span { display: block; font-weight: 700; font-size: .8rem; color: var(--ink-soft); }
-      .guest-banner.game { margin: 0 0 8px; flex: none; }
-      .guest-top {
-        background: var(--gold-bg); color: var(--gold-ink); border: 1px solid var(--gold-line);
-        border-radius: 12px; padding: 10px 12px; margin-top: 12px; line-height: 1.7;
-      }
-      .guest-top .gt-main { font-size: 1.05rem; font-weight: 900; font-variant-numeric: tabular-nums; }
-      .guest-top .gt-sub { font-size: .85rem; font-weight: 700; font-variant-numeric: tabular-nums; }
-      .guest-result {
-        background: var(--accent-soft); border: 1px solid var(--accent); border-radius: 12px;
-        padding: 10px 12px; margin-top: 10px; line-height: 1.8; font-weight: 700;
-        font-variant-numeric: tabular-nums;
-      }
-      .guest-result .gr-big { font-size: 1.05rem; font-weight: 900; }
       .hidden { display: none !important; }
     </style>
   </head>
@@ -780,7 +760,6 @@
           <h1>かくれリス</h1>
         </div>
         <p class="lead">色ごとにリスが1匹ずつ隠れているよ。全色・横列・縦列すべてに1匹ずつ、となり合わないように探そう。</p>
-        <div class="guest-banner hidden" id="guest-banner-list" role="status">🎮 ゲストモードでプレイ中<span>記録はこの端末にだけ残ります。みんなのランキング（名前）は表示されません。問題ごとの1位タイムに挑戦できるよ。</span></div>
 
         <div class="rules">
           <h2>ルールは3つだけ</h2>
@@ -846,7 +825,6 @@
           </div>
         </div>
 
-        <div class="guest-banner game hidden" id="guest-banner-game" role="status">🎮 ゲストモードでプレイ中<span>記録はこの端末にだけ残ります。</span></div>
 
         <div class="msg" id="g-msg" role="status"><span class="msg-text" id="g-msg-text">ダブルタップでリスを置いてみよう</span></div>
 
@@ -883,7 +861,6 @@
           <p><span id="clear-pname">問題1</span> のタイムは <span class="big-time" id="clear-time">0:00</span> でした。</p>
           <p class="breakdown hidden" id="clear-breakdown"></p>
           <p>ヒント：<span id="clear-hints" style="font-weight:900">ヒントなし</span></p>
-          <div class="guest-result hidden" id="guest-result" role="status"></div>
           <div class="regrow" id="reg-row">
             <input id="reg-name" type="text" maxlength="12" placeholder="名前（例：くろちゃん）" autocomplete="off" />
             <button class="btn primary" id="btn-register" type="button">ランキングに登録</button>
@@ -1126,25 +1103,12 @@
       var rankings = {};              // idx -> [{name, sec}]（画面内ランキング：シート取得失敗時のフォールバック）
       PUZZLES.forEach(function(_, i){ rankings[i] = []; });
 
-      /* ===== ゲストモード（URLパラメータ ?guest=1 のときだけ有効） =====
-         家族の記録は「問題ごとの1位の公式タイム（＋ヒント回数）」だけを見せ、名前・順位表・
-         自分が1位の表示は一切出さない。ゲストの記録はシートへ送らず（POST自体を実行しない）、
-         この端末の localStorage（risu-guest-best）にだけ残す。
-         パラメータなしの通常リンクは今まで通り家族用として一切変えない */
-      var IS_GUEST = false;
-      try { IS_GUEST = new URLSearchParams(window.location.search).get("guest") === "1"; } catch (e) { IS_GUEST = false; }
-      /* ゲスト用の1位タイム置き場（idx -> {sec, hints}）。名前入りの全記録はゲストの端末に
-         一切届けないため、ゲストは通常のランキング取得（名前つき rows）を使わず、
-         名前を落とした ?type=top の応答だけを受け取る。未取得・取得失敗時は null のまま */
-      var guestTops = null;
-
       /* ===== Googleスプレッドシート連携（Apps Script Webアプリ） ===== */
       var SHEET_URL = "https://script.google.com/macros/s/AKfycbwDVCOmtvT7-KJHGPaeCBGU3GHg16M7wzAkePn-dURk-S-sib9cET18mHH139kCyEkS/exec";
       var sheetRankings = null;       // 取得成功時のみ：idx -> [{name, sec, hints}]
       var sheetLoading = false;
       var sheetLastTry = 0;
       var lastClearEntry = null;      // クリア時ランキングのハイライト保持用
-      var guestClearInfo = null;      // ゲストモードのクリア結果（自己ベスト更新の表示用）{updated, prev}
 
       var cur = -1;                   // 現在の問題 idx
       var N = 0;
@@ -1179,49 +1143,6 @@
       }
       function saveName(n){
         try { window.localStorage.setItem(NAME_KEY, n); } catch (e) { /* 保存できなくても登録は続ける */ }
-      }
-
-      /* ===== ゲスト自身のベストタイム（問題番号キーで、この端末にだけ保存。シートには送らない） ===== */
-      var GUEST_BEST_KEY = "risu-guest-best";
-      function loadGuestBestMap(){
-        try {
-          var raw = window.localStorage.getItem(GUEST_BEST_KEY);
-          if (!raw) return {};
-          var obj = JSON.parse(raw);
-          return (obj && typeof obj === "object" && !Array.isArray(obj)) ? obj : {};
-        } catch (e) { return {}; }
-      }
-      function guestBestOf(idx){
-        if (!PUZZLES[idx]) return null;
-        var no = problemNoOf(PUZZLES[idx]);
-        if (no == null) return null;
-        var e = loadGuestBestMap()[String(no)];
-        if (!e || !isFinite(parseFloat(e.sec))) return null;
-        return { sec: Math.floor(parseFloat(e.sec) * 10) / 10, hints: (typeof e.hints === "number" ? e.hints : null) };
-      }
-      /* 今回の公式タイムがベストなら保存する。{updated, prev} を返す（同点は更新扱いにしない） */
-      function recordGuestBest(idx, sec, hints){
-        var prev = guestBestOf(idx);
-        var no = problemNoOf(PUZZLES[idx]);
-        if (no == null) return { updated: false, prev: prev };
-        if (prev && sec >= prev.sec - 1e-9) return { updated: false, prev: prev };
-        var map = loadGuestBestMap();
-        map[String(no)] = { sec: sec, hints: hints };
-        try { window.localStorage.setItem(GUEST_BEST_KEY, JSON.stringify(map)); } catch (e) { /* 保存できなくてもゲームは続ける */ }
-        return { updated: true, prev: prev };
-      }
-      /* 1位の公式タイムだけを取り出す。
-         家族側：表示用ランキング（名前で重複排除済み）の最速1件を流用する。
-         ゲスト側：名前なしで届いた ?type=top の結果（guestTops）だけを見る。
-         名前入りの全記録はゲストの端末に届いていないので、ここから名前は出てこない */
-      function topRecordOf(idx){
-        if (IS_GUEST) return guestTops ? (guestTops[idx] || null) : null;
-        var list = displayList(idx);
-        if (!list.length) return null;
-        return { sec: list[0].sec, hints: (typeof list[0].hints === "number" ? list[0].hints : null) };
-      }
-      function hintLabelOf(hints){
-        return typeof hints === "number" ? (hints === 0 ? "ヒントなし" : "ヒント" + hints + "回") : "";
       }
 
       /* クリア進捗をこの端末に覚える（問題番号で保存するので、シートから問題が増えてもずれない） */
@@ -1517,7 +1438,6 @@
          表示用ランキングの最速タイムと同点以上なら1位（同点1位も金色にする。
          ランキング1位行・最高記録バナーと同じ判定）。名前未登録なら常に false */
       function isMyTop(idx, myName){
-        if (IS_GUEST) return false; // ゲストでは金色チップ（自分が1位）を出さない
         if (!myName) return false;
         var list = displayList(idx);
         if (!list.length) return false;
@@ -1569,7 +1489,7 @@
         }
 
         var html = "";
-        var myName = IS_GUEST ? "" : loadName();
+        var myName = loadName();
         groups.forEach(function(g){
           var clearedCount = 0;
           g.items.forEach(function(i){ if (clearedFlag[i]) clearedCount++; });
@@ -1635,29 +1555,6 @@
         if (!el) return;
         if (selectedIdx < 0 || selectedIdx >= PUZZLES.length || selectedIdx >= unlocked){ el.innerHTML = ""; return; }
         var i = selectedIdx, p = PUZZLES[i];
-        /* ゲスト用詳細：順位表は出さず、1位タイム（名前なし）と自分のベストだけを見せる */
-        if (IS_GUEST){
-          var gtop = topRecordOf(i);
-          var gmine = guestBestOf(i);
-          var gdt = difficultyOf(i);
-          el.innerHTML = '<div class="panel pdetail">'
-            + '<h2>' + p.name + '（' + p.size + '×' + p.size + '）'
-            + (p.hard ? '<span class="hardtag">小さいけど難しい</span>' : '') + '</h2>'
-            + '<p>難易度：<b>' + DIFF_LABELS[gdt] + '</b> ' + diffStarsHTML(gdt) + '</p>'
-            + '<p>リス ' + p.size + '匹 ／ 色 ' + p.size + '色'
-            + (clearedFlag[i] ? ' ／ クリア済み ✓' : '')
-            + (gmine ? ' ／ 自分のベスト ' + fmt(gmine.sec) : '')
-            + (gtop ? ' ／ 1位タイム ' + fmt(gtop.sec) : '') + '</p>'
-            + guestTopHTML(i)
-            + '<p class="note" style="margin-top:10px">ゲストモードでは、みんなの名前や順位は表示されません。</p>'
-            + '<div class="gfoot">'
-            + '<button class="btn primary" id="btn-detail-play" type="button">あそぶ →</button>'
-            + '<button class="btn" id="btn-detail-close" type="button">とじる</button>'
-            + '</div></div>';
-          $("btn-detail-play").addEventListener("click", function(){ startProblem(i); });
-          $("btn-detail-close").addEventListener("click", function(){ selectedIdx = -1; renderList(); });
-          return;
-        }
         var list = displayList(i);
         var best = list.length ? fmt(list[0].sec) : null;
         /* 自分のベスト：保存済みの名前と一致する自分の記録のうち最速のもの */
@@ -1774,7 +1671,6 @@
       /* 登録した自分の記録がその問題の最速（同点含む）なら、クリア画面にお祝いバナーを大きく出す。
          判定は表示用ランキング（シート＋画面内の合算）で行うので、シート取得失敗時も画面内だけで判定できる */
       function updateClearBanner(idx, entry){
-        if (IS_GUEST) return; // 家族側の最高記録バナー（シート登録前提）はゲストでは出さない
         var banner = $("clear-banner");
         if (!banner || !entry || idx < 0) return;
         var list = displayList(idx);
@@ -1791,87 +1687,8 @@
         banner.classList.add("show");
       }
 
-      /* ゲストのクリア画面：自分のベストと1位タイムとの比較だけを出す（名前・順位は出さない）。
-         1位タイムはシート取得後に確定するので、取得完了時にも呼び直される */
-      function renderGuestResult(){
-        if (!IS_GUEST || cur < 0 || !guestClearInfo) return;
-        var box = $("guest-result");
-        if (!box || $("panel-clear").classList.contains("hidden")) return;
-        var top = topRecordOf(cur);
-        var mine = guestBestOf(cur);
-        var lines = "";
-        if (guestClearInfo.updated && guestClearInfo.prev){
-          lines += '<div class="gr-big">🎉 自分のベスト更新！</div>'
-            + '<div>前回のベスト ' + fmt(guestClearInfo.prev.sec) + ' → 今回 ' + fmt(clearOfficialSec) + '</div>';
-        } else if (guestClearInfo.updated){
-          lines += '<div class="gr-big">自分のベスト ' + fmt(clearOfficialSec) + ' を記録したよ</div>';
-        } else if (mine){
-          lines += '<div>自分のベストは ' + fmt(mine.sec) + '（今回は ' + fmt(clearOfficialSec) + '）</div>';
-        }
-        if (top){
-          if (clearOfficialSec < top.sec - 1e-9){
-            lines += '<div class="gr-big">🏆 1位の記録（' + fmt(top.sec) + '）を超えたよ！</div>'
-              + '<div>ゲストモードなので、記録には登録されません</div>';
-          } else if (Math.abs(clearOfficialSec - top.sec) <= 1e-9){
-            lines += '<div class="gr-big">🏆 1位の記録（' + fmt(top.sec) + '）と同点！</div>'
-              + '<div>ゲストモードなので、記録には登録されません</div>';
-          } else {
-            var diff = Math.floor((clearOfficialSec - top.sec) * 10) / 10;
-            lines += '<div>1位（' + fmt(top.sec) + '）まで あと ' + (diff < 60 ? diff + '秒' : fmt(diff)) + '</div>';
-          }
-        } else if (guestTops === null){
-          lines += '<div>この問題の1位タイムは取得できませんでした</div>';
-        } else {
-          lines += '<div>この問題の1位タイムはまだありません</div>';
-        }
-        lines += '<div>記録はこの端末にだけ残ります</div>';
-        box.innerHTML = lines;
-        box.classList.remove("hidden");
-      }
-
-      /* ゲスト用：1位タイムだけを取得する。名前入りの全記録（rows）は絶対に受け取らない。
-         応答が tops 形式でない場合（シート側スクリプト未対応など）は何も使わず、
-         guestTops は null のままにして「取得できませんでした」表示にする */
-      function refreshGuestTops(force, onDone){
-        if (typeof onDone === "function") sheetCallbacks.push(onDone);
-        var now = Date.now();
-        if (sheetLoading) return;
-        if (!force && sheetLastTry && now - sheetLastTry < 8000){ drainSheetCallbacks(); return; }
-        sheetLastTry = now;
-        sheetLoading = true;
-        fetchTimeout(SHEET_URL + "?type=top", { method: "GET" }, 8000)
-          .then(function(res){
-            if (!res || !res.ok) throw new Error("http");
-            return res.json();
-          })
-          .then(function(data){
-            if (!data || data.ok !== true || !Array.isArray(data.tops)) throw new Error("bad data");
-            var map = {};
-            data.tops.forEach(function(row){
-              if (!row) return;
-              var pnum = parseInt(String(row.problem).replace(/[^0-9]/g, ""), 10);
-              var idx = pnum - 1;
-              if (!(idx >= 0 && idx < PUZZLES.length)) return;
-              var sec = parseFloat(row.seconds);
-              if (!isFinite(sec)) return;
-              var e = { sec: Math.floor(sec * 10) / 10 };
-              var h = parseInt(row.hints, 10);
-              if (isFinite(h)) e.hints = h;
-              if (!map[idx] || e.sec < map[idx].sec) map[idx] = e;
-            });
-            guestTops = map;
-          })
-          .catch(function(){ /* 取得できなければ guestTops は null のまま（1位タイムなし表示） */ })
-          .then(function(){
-            sheetLoading = false;
-            rerenderRankings();
-            drainSheetCallbacks();
-          });
-      }
-
       /* シートからランキングを取得する（短時間の連続表示では再取得しない） */
       function refreshSheetRankings(force, onDone){
-        if (IS_GUEST){ refreshGuestTops(force, onDone); return; } // ゲストは名前つき全記録を取得しない
         if (typeof onDone === "function") sheetCallbacks.push(onDone);
         var now = Date.now();
         if (sheetLoading) return; // 取得中なら完了時にコールバックをまとめて呼ぶ
@@ -2012,27 +1829,7 @@
         }
       }
 
-      /* ゲスト用：順位表の代わりに「1位タイム（名前なし）＋自分のベスト」だけを出す */
-      function guestTopHTML(idx){
-        var top = topRecordOf(idx);
-        var mine = guestBestOf(idx);
-        var h = '<div class="guest-top">';
-        if (top){
-          h += '<div class="gt-main">🏆 1位タイム ' + fmt(top.sec) + '</div>'
-            + '<div class="gt-sub">' + (hintLabelOf(top.hints) ? hintLabelOf(top.hints) + 'の記録だよ。' : '') + 'このタイムに挑戦しよう！</div>';
-        } else if (IS_GUEST && guestTops === null){
-          h += '<div class="gt-main">🏆 1位タイムを取得できませんでした</div>'
-            + '<div class="gt-sub">通信状態を確認して、もう一度開いてみてね</div>';
-        } else {
-          h += '<div class="gt-main">🏆 1位タイムはまだありません</div>'
-            + '<div class="gt-sub">最初の記録に挑戦しよう！</div>';
-        }
-        if (mine) h += '<div class="gt-sub">自分のベスト：' + fmt(mine.sec) + (hintLabelOf(mine.hints) ? '（' + hintLabelOf(mine.hints) + '）' : '') + '</div>';
-        return h + '</div>';
-      }
-
       function rankHTML(idx, highlight){
-        if (IS_GUEST) return guestTopHTML(idx); // ゲストでは名前入りの順位表を一切作らない
         var list = displayList(idx);
         if (!list.length) return '<p class="empty">まだ記録がありません。最初の記録を作ろう！</p>';
         var bestSec = list[0].sec;
@@ -2054,7 +1851,7 @@
         var h = "";
         PUZZLES.forEach(function(p, i){
           if (cur >= 0 && el.id === "game-rank" && i !== cur) return;
-          h += "<h3>" + p.name + (IS_GUEST ? " の1位タイム" : " のランキング") + "</h3>" + rankHTML(i, highlight);
+          h += "<h3>" + p.name + " のランキング" + "</h3>" + rankHTML(i, highlight);
         });
         el.innerHTML = '<div class="rank">' + (title ? "<h3>" + title + "</h3>" : "") + h + "</div>";
         if (el.id === "game-rank") el.innerHTML = h ? '<div class="rank">' + h + "</div>" : "";
@@ -2084,16 +1881,8 @@
         initTentState();
         updateTentUI();
         renderPenalty(false);
-        guestClearInfo = null;
-        $("guest-result").classList.add("hidden");
-        $("guest-result").innerHTML = "";
-        if (IS_GUEST){
-          $("reg-row").classList.add("hidden"); // ゲストでは名前を聞かない
-        } else {
-          $("reg-name").value = loadName();
-          $("reg-row").classList.remove("hidden");
-        }
-        $("reg-done").classList.add("hidden");
+        $("reg-name").value = loadName();
+        $("reg-row").classList.remove("hidden");
         $("reg-status").classList.add("hidden");
         $("reg-status").textContent = "";
         var regBtn0 = $("btn-register");
@@ -2343,14 +2132,6 @@
         $("panel-clear").classList.remove("hidden");
         var hasNext = cur + 1 < PUZZLES.length;
         $("btn-next").classList.toggle("hidden", !hasNext);
-        if (IS_GUEST){
-          /* ゲストの記録はシートへ送らず、この端末のベストだけを更新する */
-          var gres = recordGuestBest(cur, clearOfficialSec, hintCount);
-          guestClearInfo = { updated: gres.updated, prev: gres.prev };
-          renderGuestResult();
-          /* 1位タイムはシート取得（GET）の完了後に確定するので、その時点でも描き直す */
-          refreshSheetRankings(false, function(){ renderGuestResult(); });
-        }
         renderGameRank();
         $("panel-clear").scrollIntoView({ behavior: "smooth", block: "nearest" });
       }
@@ -3679,7 +3460,6 @@ applyHintXs((genericCells.length? genericCells: (longCells.length? longCells: in
       $("btn-hint-random").addEventListener("click", hintRandom);
       $("btn-next").addEventListener("click", function(){ if (cur + 1 < PUZZLES.length) startProblem(cur + 1); });
       $("btn-register").addEventListener("click", function(){
-        if (IS_GUEST) return; // ゲストはシートへPOSTしない（ボタン自体も表示されない）
         if (registered) return;
         var name = $("reg-name").value.trim();
         if (!name){ $("reg-name").focus(); setMsg("ランキング登録には名前を入れてね", "bad"); return; }
@@ -3737,13 +3517,6 @@ applyHintXs((genericCells.length? genericCells: (longCells.length? longCells: in
       });
 
       window.addEventListener("resize", function(){ if (cur >= 0) paintAll(); });
-
-      if (IS_GUEST){
-        $("guest-banner-list").classList.remove("hidden");
-        $("guest-banner-game").classList.remove("hidden");
-        var ln = $("list-note");
-        if (ln) ln.textContent = "クリアすると次の問題が開きます。チップをタップすると、その問題の1位タイムと自分のベストが見られます。記録はこの端末にだけ残ります。";
-      }
 
       applyProgress();
       renderList();
