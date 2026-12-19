@@ -90,7 +90,7 @@
         /* スクロール抑止（touch-action: none）は盤面の中だけ。ページ側は縦パンを許可し、
            ピンチ／ダブルタップのズーム抑止は JS 側（多指 touchmove・gesture・touchend）で担う */
         touch-action: pan-y;
-        height: 100vh; height: 100dvh; overflow: hidden;
+        height: 100vh; height: 100svh; height: 100dvh; overflow: hidden;
       }
       body {
         margin: 0;
@@ -103,7 +103,7 @@
            touch-action: none は盤面（#board とセル）だけに限定する */
         touch-action: pan-y;
         overscroll-behavior: none;
-        height: 100vh; height: 100dvh; overflow: hidden;
+        height: 100vh; height: 100svh; height: 100dvh; overflow: hidden;
       }
       main {
         max-width: 560px; margin: 0 auto; padding: 14px 14px 20px;
@@ -366,14 +366,20 @@
       @media (prefers-color-scheme: dark) { .msg.good { color: var(--ink); } }
 
       /* 盤面：トレーの上にタイルを1枚ずつ置いた見た目 */
-      .board-wrap { display: flex; justify-content: center; flex: none; }
+      .board-wrap { display: flex; justify-content: center; flex: none; width: 100%; }
       .board {
         flex: none;
-        /* 盤面は1辺を変数で決め、幅と高さに同じ値を明示する（aspect-ratio任せにしない）。
-           幅基準だけでなく、ヘッダー＋進捗＋メッセージ＋ヒントまでが縦画面に収まるよう高さ基準の上限も効かせ、
-           コンテナ幅100%の上限で横はみ出しも防ぐ */
-        --bs: min(94vw, 480px, calc(100dvh - 24rem), 100%);
-        display: grid; width: var(--bs); height: var(--bs); aspect-ratio: 1 / 1;
+        /* 盤面の1辺は「コンテナ幅いっぱい（最大480px）」で決める。
+           以前は dvh と % を含む min() の変数を幅と高さの両方に
+           使っていたが、iOS Safari / LINEのWKWebViewでは dvh 非対応・カスタムプロパティ内の
+           dvhや%（高さ側の100%は親の高さが未確定）の解決に失敗すると幅・高さが無効化され、
+           盤面が1マス分ほどに縮んでしまうことがあった。
+           そのため dvh・%・変数に依存せず、幅基準＋aspect-ratioで正方形にし、
+           さらにJS（fitBoard）が実測したコンテナ幅から幅・高さをpxで明示指定して二重に保証する。
+           縦に収まらない分は #view-game のスクロールで見る（盤面は縮めない） */
+        display: grid; width: 100%; max-width: 480px; height: auto; aspect-ratio: 1 / 1;
+        min-width: 200px; min-width: min(200px, 100%);
+        min-height: 200px; min-height: min(200px, 100vw);
         gap: clamp(3px, 1.1vw, 5px); padding: clamp(7px, 2vw, 11px);
         border-radius: 16px;
         border: 1px solid var(--tray-edge);
@@ -709,6 +715,9 @@
       .rank ol { margin: 0; padding-left: 1.5em; line-height: 1.9; font-size: .92rem; font-variant-numeric: tabular-nums; }
       .rank .empty { color: var(--ink-soft); font-size: .88rem; }
       .rank .mine { font-weight: 900; }
+      /* ゲスト版で遊んだ人の記録：家族と見分けがつくよう薄い色にする（1位の金色は保ち、枠を点線にする） */
+      .rank ol li.guest { color: var(--ink-soft); }
+      .rank ol li.rank-top.guest { color: var(--gold-ink); border-style: dashed; }
       /* ランキング1位の行：王冠マーク＋金色の強調（自分の記録かどうかは問わない。同点1位も全員対象） */
       .rank ol li.rank-top {
         background: var(--gold-bg); color: var(--gold-ink);
@@ -807,7 +816,7 @@
         <div id="continue-area"></div>
         <div id="plist"></div>
         <div id="pdetail"></div>
-        <p class="note" id="list-note">クリアすると次の問題が開きます。チップをタップすると、その問題のランキングが見られます。金色のチップは、自分が1位の問題です。</p>
+        <p class="note" id="list-note">クリアすると次の問題が開きます。チップをタップすると、その問題のランキングが見られます。金色のチップは、自分が1位の問題です。ランキングには、ゲスト版で遊んだ人の記録（「🐸ゲストのカエルさん」など）も混ざっています。</p>
       </section>
 
       <!-- ===== ゲーム ===== -->
@@ -1106,6 +1115,11 @@
       /* ===== Googleスプレッドシート連携（Apps Script Webアプリ） ===== */
       var SHEET_URL = "https://script.google.com/macros/s/AKfycbwDVCOmtvT7-KJHGPaeCBGU3GHg16M7wzAkePn-dURk-S-sib9cET18mHH139kCyEkS/exec";
       var sheetRankings = null;       // 取得成功時のみ：idx -> [{name, sec, hints}]
+      /* ゲスト専用窓口：ゲストの記録（kind:"guest" の行だけ）を読む。家族の行は使わない
+         （家族は上の取得で名前全体を表示する）。取得失敗時は家族だけの表示になる。
+         問題番号で持つので、シートから問題が後から増えてもそのまま合流できる */
+      var GUEST_URL = "https://script.google.com/macros/s/AKfycbyqvotAjh8cWNpzsdtiyWC0pR5p9SAavB3zAloQ_QllzZy2KISO5E3SJ9eEy5VBXmQi/exec";
+      var guestRankings = null;       // 取得成功時のみ：問題番号 -> [{name(label), sec, hints, guest:true, key}]
       var sheetLoading = false;
       var sheetLastTry = 0;
       var lastClearEntry = null;      // クリア時ランキングのハイライト保持用
@@ -1443,7 +1457,7 @@
         if (!list.length) return false;
         var bestSec = list[0].sec, mine = null;
         list.forEach(function(e){
-          if (e.name === myName && (mine === null || e.sec < mine)) mine = e.sec;
+          if (!e.guest && e.name === myName && (mine === null || e.sec < mine)) mine = e.sec;
         });
         return mine !== null && mine <= bestSec + 1e-9;
       }
@@ -1561,7 +1575,7 @@
         var myName = loadName(), myBest = null;
         if (myName){
           list.forEach(function(e){
-            if (e.name === myName && (myBest === null || e.sec < myBest)) myBest = e.sec;
+            if (!e.guest && e.name === myName && (myBest === null || e.sec < myBest)) myBest = e.sec;
           });
         }
         var dtier2 = difficultyOf(i);
@@ -1582,28 +1596,26 @@
         $("btn-detail-close").addEventListener("click", function(){ selectedIdx = -1; renderList(); });
       }
 
-      /* 表示用ランキング：シート取得済みなら画面内とシート分を重複なしで合わせ、
-         未取得・取得失敗時は従来の画面内ランキングだけを使う。
+      /* 表示用ランキング：家族（シート取得分＋画面内）とゲストの記録を重複なしで合わせる。
+         どちらかの取得に失敗した分は入らないだけで、残りは今までどおり表示する。
          そのうえで、同じ名前の記録は最速の1件だけに絞って返す（絞るのは表示だけ。
-         シートへの登録や元のデータは今までどおり全部残る） */
+         シートへの登録や元のデータは今までどおり全部残る）。
+         ゲスト行は1人1問題ベスト済みで、同じ動物名の別人がいても key で区別して全員残す */
       function displayList(idx){
-        var local = rankings[idx] || [];
-        var merged;
-        if (!sheetRankings){
-          merged = local.slice();
-        } else {
-          merged = [];
-          var seen = {};
-          function addAll(list){
-            (list || []).forEach(function(e){
-              var k = e.name + "|" + e.sec + "|" + (typeof e.hints === "number" ? e.hints : "");
-              if (seen[k]) return;
-              seen[k] = true;
-              merged.push(e);
-            });
-          }
-          addAll(sheetRankings[idx]);
-          addAll(local);
+        var merged = [], seen = {};
+        function addAll(list){
+          (list || []).forEach(function(e){
+            var k = (e.key || e.name) + "|" + e.sec + "|" + (typeof e.hints === "number" ? e.hints : "");
+            if (seen[k]) return;
+            seen[k] = true;
+            merged.push(e);
+          });
+        }
+        if (sheetRankings) addAll(sheetRankings[idx]);
+        addAll(rankings[idx]);
+        if (guestRankings){
+          var pno = problemNoOf(PUZZLES[idx]);
+          if (pno != null) addAll(guestRankings[pno]);
         }
         return bestPerName(merged);
       }
@@ -1616,11 +1628,12 @@
         function hintsOf(e){ return typeof e.hints === "number" ? e.hints : Infinity; }
         var best = {};
         list.forEach(function(e, i){
-          var cur = best[e.name];
-          if (!cur){ best[e.name] = { e: e, i: i }; return; }
+          var bk = e.key || e.name;
+          var cur = best[bk];
+          if (!cur){ best[bk] = { e: e, i: i }; return; }
           if (e.sec < cur.e.sec - 1e-9
             || (Math.abs(e.sec - cur.e.sec) <= 1e-9 && hintsOf(e) < hintsOf(cur.e))){
-            best[e.name] = { e: e, i: i };
+            best[bk] = { e: e, i: i };
           }
         });
         var kept = Object.keys(best).map(function(k){ return best[k]; });
@@ -1687,15 +1700,9 @@
         banner.classList.add("show");
       }
 
-      /* シートからランキングを取得する（短時間の連続表示では再取得しない） */
-      function refreshSheetRankings(force, onDone){
-        if (typeof onDone === "function") sheetCallbacks.push(onDone);
-        var now = Date.now();
-        if (sheetLoading) return; // 取得中なら完了時にコールバックをまとめて呼ぶ
-        if (!force && sheetLastTry && now - sheetLastTry < 8000){ drainSheetCallbacks(); return; }
-        sheetLastTry = now;
-        sheetLoading = true;
-        fetchTimeout(SHEET_URL, { method: "GET" }, 8000)
+      /* 家族のランキングを取得する（失敗しても例外は投げず、今の表示のままにする） */
+      function fetchFamilyRankings(){
+        return fetchTimeout(SHEET_URL, { method: "GET" }, 8000)
           .then(function(res){
             if (!res || !res.ok) throw new Error("http");
             return res.json();
@@ -1721,12 +1728,53 @@
             PUZZLES.forEach(function(_, i){ map[i].sort(function(a, b){ return a.sec - b.sec; }); });
             sheetRankings = map;
           })
-          .catch(function(){ /* 取得失敗時は画面内ランキングのまま表示する */ })
-          .then(function(){
-            sheetLoading = false;
-            rerenderRankings();
-            drainSheetCallbacks();
-          });
+          .catch(function(){ /* 取得失敗時は画面内ランキングのまま表示する */ });
+      }
+
+      /* ゲストの記録を取得する。kind:"guest" の行だけを使い、label をそのまま名前として出す。
+         失敗しても例外は投げず、家族だけのランキング表示のままにする */
+      function fetchGuestRankings(){
+        return fetchTimeout(GUEST_URL + "?type=ranking", { method: "GET" }, 8000)
+          .then(function(res){
+            if (!res || !res.ok) throw new Error("http");
+            return res.json();
+          })
+          .then(function(data){
+            if (!data || data.ok !== true || !Array.isArray(data.rows)) throw new Error("bad data");
+            var map = {}, seq = 0;
+            data.rows.forEach(function(row){
+              if (!row || row.kind !== "guest") return;
+              var pnum = parseInt(String(row.problem).replace(/[^0-9]/g, ""), 10);
+              if (!(pnum >= 1)) return;
+              var sec = parseFloat(row.seconds);
+              if (!isFinite(sec) || sec <= 0) return;
+              var label = String(row.label == null ? "" : row.label).trim();
+              if (!label) return;
+              var e = { name: label.slice(0, 60), sec: Math.floor(sec * 10) / 10, guest: true, key: "guest|" + pnum + "|" + (seq++) };
+              var h = parseInt(row.hints, 10);
+              if (isFinite(h) && h >= 0) e.hints = h;
+              if (!map[pnum]) map[pnum] = [];
+              map[pnum].push(e);
+            });
+            guestRankings = map;
+          })
+          .catch(function(){ /* 取得失敗時は家族だけのランキング表示のまま */ });
+      }
+
+      /* ランキングを取得する（短時間の連続表示では再取得しない）。
+         家族とゲストを並行に取り、両方終わってから描き直し・最高記録の判定を行う */
+      function refreshSheetRankings(force, onDone){
+        if (typeof onDone === "function") sheetCallbacks.push(onDone);
+        var now = Date.now();
+        if (sheetLoading) return; // 取得中なら完了時にコールバックをまとめて呼ぶ
+        if (!force && sheetLastTry && now - sheetLastTry < 8000){ drainSheetCallbacks(); return; }
+        sheetLastTry = now;
+        sheetLoading = true;
+        Promise.all([fetchFamilyRankings(), fetchGuestRankings()]).then(function(){
+          sheetLoading = false;
+          rerenderRankings();
+          drainSheetCallbacks();
+        });
       }
 
       /* ===== シートから問題を追加で読み込む（失敗しても内蔵25問で遊べる） ===== */
@@ -1813,7 +1861,11 @@
           })
           .then(function(data){
             if (!data || data.ok !== true) return;
-            if (addSheetProblems(data.problems) && $("view-list") && !$("view-list").classList.contains("hidden")) renderList();
+            if (addSheetProblems(data.problems)){
+              if ($("view-list") && !$("view-list").classList.contains("hidden")) renderList();
+              /* ランキング取得が問題追加より先に終わっていた場合、新しい問題の記録を取り直す */
+              if (sheetRankings || guestRankings) refreshSheetRankings(true);
+            }
           })
           .catch(function(){ /* 取得できなくても内蔵25問のまま遊べる */ });
       }
@@ -1840,7 +1892,8 @@
           var isTop = e.sec <= bestSec + 1e-9; // 同点で並んだ記録も全て1位として強調する
           var classes = [];
           if (isTop) classes.push("rank-top");
-          if (highlight && highlight.name === e.name && highlight.sec === e.sec) classes.push("mine");
+          if (e.guest) classes.push("guest");
+          if (highlight && !e.guest && highlight.name === e.name && highlight.sec === e.sec) classes.push("mine");
           h += "<li" + (classes.length ? ' class="' + classes.join(" ") + '"' : "") + ">"
             + (isTop ? '<span class="crown" aria-hidden="true">🏆</span>' : "")
             + escapeHtml(e.name) + " — " + fmt(e.sec) + hintLabel + "</li>";
@@ -1861,6 +1914,29 @@
         return String(s).replace(/[&<>"']/g, function(ch){
           return { "&":"&amp;", "<":"&lt;", ">":"&gt;", '"':"&quot;", "'":"&#39;" }[ch];
         });
+      }
+
+      /* ================= 盤面サイズ =================
+         CSSだけに任せず、コンテナの実測幅から盤面の幅・高さをpxで明示指定する。
+         iOS Safari / LINEのWKWebViewで dvh や % の解決に失敗しても盤面が縮まないための保証。
+         1辺 = min(コンテナ幅, 480px)。高さで縮めず、縦のあふれは画面スクロールで見る */
+      var lastBoardSize = 0;
+      function fitBoard(){
+        if (!boardEl) return 0;
+        var wrap = boardEl.parentElement;
+        var avail = wrap ? wrap.clientWidth : 0;
+        if (!avail || avail < 50){
+          /* 非表示中などで実測できないときは画面幅から見積もる（mainの左右padding 28px分を引く） */
+          avail = Math.min(window.innerWidth || 360, 560) - 28;
+        }
+        var size = Math.floor(Math.min(avail, 480));
+        if (size < 200) size = Math.min(200, Math.floor(avail));
+        if (size > 0 && Math.abs(size - lastBoardSize) >= 1){
+          lastBoardSize = size;
+          boardEl.style.width = size + "px";
+          boardEl.style.height = size + "px";
+        }
+        return lastBoardSize;
       }
 
       /* ================= ゲーム開始 ================= */
@@ -1906,6 +1982,7 @@
         $("view-game").classList.remove("hidden");
         $("view-game").scrollTop = 0;
         window.scrollTo(0, 0);
+        fitBoard(); // 表示後にコンテナ実測幅で盤面サイズを確定する（iOS WebKit対策）
         paintAll(); // 表示後に盤面の実測幅で✘の大きさを合わせ直す
       }
 
@@ -1928,7 +2005,7 @@
         /* ✘の大きさは盤面の実測幅から決める（CSSのサイズ計算と食い違うと✘がはみ出して見えるため）。
            非表示中など実測できないときだけ従来の計算式にフォールバックする */
         var boardW = boardEl.clientWidth;
-        if (!boardW || boardW < 50) boardW = Math.min(window.innerWidth * 0.94, 480, Math.max(200, window.innerHeight - 384));
+        if (!boardW || boardW < 50) boardW = lastBoardSize || Math.min((window.innerWidth || 360) - 28, 480);
         var sqSize = Math.max(10, Math.floor((boardW / N) * 0.62));
         var xSize = Math.floor(sqSize * 0.8);
         for (var i = 0; i < cells.length; i++){
@@ -3516,7 +3593,16 @@ applyHintXs((genericCells.length? genericCells: (longCells.length? longCells: in
           .catch(function(){ finish(false); });
       });
 
-      window.addEventListener("resize", function(){ if (cur >= 0) paintAll(); });
+      function onViewportChange(){
+        var before = lastBoardSize;
+        fitBoard();
+        if (cur >= 0 && lastBoardSize !== before) paintAll();
+      }
+      window.addEventListener("resize", onViewportChange);
+      window.addEventListener("orientationchange", function(){ setTimeout(onViewportChange, 60); });
+      if (window.visualViewport && window.visualViewport.addEventListener){
+        window.visualViewport.addEventListener("resize", onViewportChange);
+      }
 
       applyProgress();
       renderList();
